@@ -199,6 +199,37 @@
         return null;
     }
 
+    // 텍스트에서 빠른 차단 칩으로 사용할 대표 토큰 추출
+    function extractQuickTokens(text, limit = 6) {
+        const normalized = normalizeText(text);
+        if (!normalized || limit <= 0) return [];
+        const tokens = [];
+        const seen = new Set();
+        for (const raw of normalized.split(/[\s,.;:!?()[\]{}<>"'`~]+/)) {
+            const token = raw.trim();
+            if (token.length < 2 || token.length > 32) continue;
+            const key = token.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            tokens.push(token);
+            if (tokens.length >= limit) break;
+        }
+        return tokens;
+    }
+
+    // 매칭 결과를 사용자 표시용 차단 사유 문자열로 변환
+    function formatBlockReason(match) {
+        if (!match || typeof match !== "object") return "";
+        const targetLabel = match.target === "author"
+            ? "닉네임"
+            : match.target === "content"
+                ? "댓글 내용"
+                : String(match.target || "");
+        const rule = typeof match.rule === "string" ? match.rule.trim() : "";
+        if (targetLabel && rule) return `${targetLabel} · ${rule}`;
+        return targetLabel || rule;
+    }
+
     const api = Object.freeze({
         STORAGE_DEFAULTS,
         MAX_STORED_NICKNAMES,
@@ -209,7 +240,9 @@
         validateRegexList,
         compileRules,
         matchAuthor,
-        matchComment
+        matchComment,
+        extractQuickTokens,
+        formatBlockReason
     });
 
     globalThis.YTCBlocker = api;

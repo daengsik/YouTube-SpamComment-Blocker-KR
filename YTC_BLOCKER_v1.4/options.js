@@ -66,7 +66,7 @@
 
         const manifestVersion = chrome.runtime && typeof chrome.runtime.getManifest === "function"
             ? chrome.runtime.getManifest().version
-            : "1.3";
+            : "1.4";
         versionBadge.textContent = `v${manifestVersion}`;
 
         const state = {

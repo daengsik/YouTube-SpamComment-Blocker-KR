@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "YouTube_SpamComment_Blocker_KR",
-    "version": "1.3",
+    "version": "1.4",
     "description": "유튜브 스팸 댓글 차단기",
     "permissions": ["storage"],
     "host_permissions": ["https://www.youtube.com/*"],
