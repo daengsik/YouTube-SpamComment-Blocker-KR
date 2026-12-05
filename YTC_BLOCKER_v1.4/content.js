@@ -11,7 +11,7 @@
 
     const COMMENT_SELECTOR = "ytd-comment-view-model, ytd-comment-renderer";
     const MENU_TRIGGER_SELECTOR = "#action-menu, ytd-menu-renderer";
-    const MENU_LIST_SELECTOR = "ytd-menu-popup-renderer tp-yt-paper-listbox#items, ytd-menu-popup-renderer #items, tp-yt-iron-dropdown yt-list-view-model";
+    const MENU_LIST_SELECTOR = "ytd-menu-popup-renderer tp-yt-paper-listbox#items, ytd-menu-popup-renderer #items, yt-sheet-view-model yt-list-view-model, tp-yt-iron-dropdown yt-list-view-model, ytd-popup-container yt-list-view-model";
     const STYLE_ID = "ytc-blocker-styles";
     const MODAL_BACKDROP_ID = "ytc-pattern-modal-backdrop";
     const MENU_CONTEXT_TTL_MS = 2500;
@@ -120,11 +120,16 @@
             height: auto !important;
             width: auto !important;
             overflow: visible !important;
+            overflow-x: visible !important;
+            overflow-y: visible !important;
+        }
+        .ytc-menu-popup-expanded {
+            min-width: 196px !important;
         }
         .ytc-menu-item {
             display: flex;
             align-items: center;
-            gap: 16px;
+            gap: 12px;
             min-height: 36px;
             padding: 0 16px;
             font-family: "Roboto", "Arial", sans-serif;
@@ -177,22 +182,32 @@
         }
         .ytc-modal {
             width: 100%;
-            max-width: 480px;
-            max-height: 90vh;
+            max-width: 560px;
+            max-height: 92vh;
             overflow-y: auto;
             background: var(--yt-spec-menu-background, #ffffff);
             color: var(--yt-spec-text-primary, #0f0f0f);
             border: 1px solid var(--yt-spec-10-percent-layer, rgba(0, 0, 0, 0.12));
             border-radius: 14px;
             box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
-            padding: 20px;
+            padding: 16px 20px;
             display: flex;
             flex-direction: column;
-            gap: 14px;
+            gap: 10px;
             font-family: "Roboto", "Arial", sans-serif;
             font-size: 13px;
-            line-height: 1.5;
+            line-height: 1.45;
             box-sizing: border-box;
+        }
+        .ytc-source-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+        @media (max-width: 520px) {
+            .ytc-source-grid {
+                grid-template-columns: 1fr;
+            }
         }
         html[dark] .ytc-modal {
             background: var(--yt-spec-menu-background, #212121);
@@ -494,7 +509,7 @@
     let popupObserver = null;
     let observedPopupContainer = null;
     let scanTimer = null;
-    let menuInjectTimer = null;
+    let menuInjectTimers = [];
     let menuContextSeq = 0;
     let activeMenuContext = null;
     let activeModalCleanup = null;
@@ -812,67 +827,126 @@
         }
     }
 
+    // 예약된 메뉴 주입 타이머 전체 취소
+    function clearMenuInjectTimers() {
+        for (const timer of menuInjectTimers) {
+            clearTimeout(timer);
+        }
+        menuInjectTimers = [];
+    }
+
     // 팝업 메뉴에 주입한 확장 메뉴 항목과 크기 확장 스타일 제거
     function removeInjectedMenuItems(root = document) {
         for (const item of root.querySelectorAll(".ytc-menu-item")) {
             item.remove();
         }
-        for (const el of root.querySelectorAll(".ytc-menu-expanded")) {
-            el.classList.remove("ytc-menu-expanded");
+        for (const el of root.querySelectorAll(".ytc-menu-expanded, .ytc-menu-popup-expanded")) {
+            el.classList.remove("ytc-menu-expanded", "ytc-menu-popup-expanded");
         }
         for (const wrapper of expandedShadowWrappers) {
-            wrapper.style.maxHeight = "";
-            wrapper.style.height = "";
-            wrapper.style.overflow = "";
+            if (typeof wrapper.style.removeProperty === "function") {
+                wrapper.style.removeProperty("max-height");
+                wrapper.style.removeProperty("max-width");
+                wrapper.style.removeProperty("height");
+                wrapper.style.removeProperty("width");
+                wrapper.style.removeProperty("overflow");
+                wrapper.style.removeProperty("overflow-x");
+                wrapper.style.removeProperty("overflow-y");
+            } else {
+                wrapper.style.maxHeight = "";
+                wrapper.style.maxWidth = "";
+                wrapper.style.height = "";
+                wrapper.style.width = "";
+                wrapper.style.overflow = "";
+            }
         }
         expandedShadowWrappers.clear();
     }
 
-    // 주입된 메뉴 항목이 스크롤 없이 한 번에 보이도록 드롭다운 크기 제약 해제
-    function expandMenuContainer(container, shouldRefit = false) {
-        const popup = container.closest("ytd-menu-popup-renderer, yt-sheet-view-model");
-        const dropdown = container.closest("tp-yt-iron-dropdown");
-        const targets = [container, popup, dropdown].filter(Boolean);
+    // Shadow DOM 내부 래퍼의 크기와 스크롤 제약을 우선순위 높게 해제
+    function expandShadowWrapper(wrapper) {
+        if (!wrapper) return;
+        if (typeof wrapper.style.setProperty === "function") {
+            wrapper.style.setProperty("max-height", "none", "important");
+            wrapper.style.setProperty("max-width", "none", "important");
+            wrapper.style.setProperty("height", "auto", "important");
+            wrapper.style.setProperty("width", "auto", "important");
+            wrapper.style.setProperty("overflow", "visible", "important");
+            wrapper.style.setProperty("overflow-x", "visible", "important");
+            wrapper.style.setProperty("overflow-y", "visible", "important");
+        } else {
+            wrapper.style.maxHeight = "none";
+            wrapper.style.maxWidth = "none";
+            wrapper.style.height = "auto";
+            wrapper.style.width = "auto";
+            wrapper.style.overflow = "visible";
+        }
+        expandedShadowWrappers.add(wrapper);
+    }
 
-        // 대상 요소에 확장 클래스 부여 및 인라인 크기 제약 제거
-        function clearConstraints() {
-            for (const el of targets) {
-                if (!el.classList.contains("ytc-menu-expanded")) {
-                    el.classList.add("ytc-menu-expanded");
+    // 확장된 드롭다운이 화면 밖으로 벗어나지 않도록 위치 보정
+    function clampDropdownToViewport(dropdown) {
+        if (!dropdown || typeof dropdown.getBoundingClientRect !== "function") return;
+        const rect = dropdown.getBoundingClientRect();
+        if (!rect || (rect.width === 0 && rect.height === 0)) return;
+        const margin = 12;
+        if (typeof window.innerWidth === "number" && rect.right > window.innerWidth - margin) {
+            const currentLeft = parseFloat(dropdown.style.left);
+            if (!Number.isNaN(currentLeft)) {
+                const shift = rect.right - (window.innerWidth - margin);
+                dropdown.style.left = `${Math.max(margin, currentLeft - shift)}px`;
+            }
+        }
+        if (typeof window.innerHeight === "number" && rect.bottom > window.innerHeight - margin) {
+            const currentTop = parseFloat(dropdown.style.top);
+            if (!Number.isNaN(currentTop)) {
+                const shift = rect.bottom - (window.innerHeight - margin);
+                dropdown.style.top = `${Math.max(margin, currentTop - shift)}px`;
+            }
+        }
+    }
+
+    // 메뉴 목록부터 팝업 루트까지 모든 상위 래퍼의 크기·스크롤 제약 해제
+    function expandMenuContainer(container) {
+        const popupContainer = document.querySelector("ytd-popup-container");
+        let cur = container;
+        let dropdown = null;
+
+        while (cur && cur !== popupContainer && cur !== document.body && cur !== document.documentElement) {
+            if (!cur.classList.contains("ytc-menu-expanded")) {
+                cur.classList.add("ytc-menu-expanded");
+            }
+            if (cur.matches && cur.matches("ytd-menu-popup-renderer, yt-sheet-view-model, tp-yt-paper-listbox")) {
+                if (!cur.classList.contains("ytc-menu-popup-expanded")) {
+                    cur.classList.add("ytc-menu-popup-expanded");
                 }
-                if (el.style.maxHeight) el.style.maxHeight = "";
-                if (el.style.height) el.style.height = "";
-                if (el.style.maxWidth) el.style.maxWidth = "";
             }
+            if (cur.style.maxHeight) cur.style.maxHeight = "";
+            if (cur.style.height) cur.style.height = "";
+            if (cur.style.maxWidth) cur.style.maxWidth = "";
+            if (cur.style.width) cur.style.width = "";
+
+            if (cur.shadowRoot) {
+                for (const wrapper of cur.shadowRoot.querySelectorAll("#contentWrapper, .dropdown-content")) {
+                    expandShadowWrapper(wrapper);
+                }
+            }
+
+            if (cur.matches && cur.matches("tp-yt-iron-dropdown")) {
+                dropdown = cur;
+            }
+            cur = cur.parentElement;
         }
 
-        clearConstraints();
-
-        if (dropdown && dropdown.shadowRoot) {
-            const wrapper = dropdown.shadowRoot.querySelector("#contentWrapper");
-            if (wrapper) {
-                if (wrapper.style.maxHeight !== "none") wrapper.style.maxHeight = "none";
-                if (wrapper.style.height !== "auto") wrapper.style.height = "auto";
-                if (wrapper.style.overflow !== "visible") wrapper.style.overflow = "visible";
-                expandedShadowWrappers.add(wrapper);
-            }
-        }
-
-        if (shouldRefit && dropdown && typeof dropdown.refit === "function") {
-            try {
-                dropdown.refit();
-            } catch {}
-            clearConstraints();
+        if (dropdown) {
+            clampDropdownToViewport(dropdown);
         }
     }
 
     // 활성 댓글 메뉴 컨텍스트와 예약 타이머 및 주입 항목 초기화
     function clearActiveMenuContext() {
         activeMenuContext = null;
-        if (menuInjectTimer) {
-            clearTimeout(menuInjectTimer);
-            menuInjectTimer = null;
-        }
+        clearMenuInjectTimers();
         removeInjectedMenuItems();
     }
 
@@ -889,21 +963,49 @@
         }
     }
 
+    // 요소와 상위 팝업 체인이 화면에 실제로 표시되는지 판별
+    function isMenuElementVisible(el, stopAt) {
+        let cur = el;
+        while (cur && cur !== stopAt && cur !== document.body && cur !== document.documentElement) {
+            if (cur.hidden) return false;
+            if (cur.style && cur.style.display === "none") return false;
+            if (cur.getAttribute && cur.getAttribute("aria-hidden") === "true") return false;
+            if (typeof window.getComputedStyle === "function") {
+                const computed = window.getComputedStyle(cur);
+                if (computed && (computed.display === "none" || computed.visibility === "hidden")) {
+                    return false;
+                }
+            }
+            cur = cur.parentElement;
+        }
+        if (typeof el.getBoundingClientRect === "function") {
+            const rect = el.getBoundingClientRect();
+            if (rect && rect.width === 0 && rect.height === 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // 현재 표시 중인 유튜브 댓글 액션 메뉴 목록 컨테이너 탐색
     function findVisibleMenuContainer() {
-        const scope = document.querySelector("ytd-popup-container") || document;
-        const candidates = scope.querySelectorAll(MENU_LIST_SELECTOR);
-        for (const candidate of candidates) {
-            const dropdown = candidate.closest("tp-yt-iron-dropdown");
-            if (dropdown) {
-                if (dropdown.style.display === "none") continue;
-                if (dropdown.getAttribute("aria-hidden") === "true") continue;
-                if (dropdown.hidden) continue;
+        const popupContainer = document.querySelector("ytd-popup-container");
+        const scopes = popupContainer ? [popupContainer, document] : [document];
+
+        for (const scope of scopes) {
+            const candidates = scope.querySelectorAll(MENU_LIST_SELECTOR);
+            let fallback = null;
+
+            for (const candidate of candidates) {
+                if (!isMenuElementVisible(candidate, popupContainer)) continue;
+                if (candidate.children && candidate.children.length > 0) {
+                    return candidate;
+                }
+                if (!fallback) {
+                    fallback = candidate;
+                }
             }
-            if (candidate.style.display === "none") continue;
-            if (candidate.getAttribute("aria-hidden") === "true") continue;
-            if (candidate.hidden) continue;
-            return candidate;
+            if (fallback) return fallback;
         }
         return null;
     }
@@ -1267,7 +1369,11 @@
 
         document.addEventListener("keydown", handleEscape, true);
 
-        dialog.append(header, authorBox, contentBox);
+        const sourceGrid = document.createElement("div");
+        sourceGrid.className = "ytc-source-grid";
+        sourceGrid.append(authorBox, contentBox);
+
+        dialog.append(header, sourceGrid);
         if (tokenSection) {
             dialog.appendChild(tokenSection);
         }
@@ -1301,6 +1407,9 @@
 
         const existing = container.querySelector(".ytc-menu-item");
         if (existing && existing.dataset.ytcContextId === activeMenuContext.id) {
+            if (container.lastElementChild !== existing) {
+                container.appendChild(existing);
+            }
             expandMenuContainer(container);
             return true;
         }
@@ -1351,7 +1460,7 @@
         });
 
         container.appendChild(menuItem);
-        expandMenuContainer(container, true);
+        expandMenuContainer(container);
         return true;
     }
 
@@ -1374,44 +1483,104 @@
             childList: true,
             subtree: true,
             attributes: true,
-            attributeFilter: ["style", "aria-hidden"]
+            attributeFilter: ["style", "aria-hidden", "hidden", "class", "opened"]
         });
     }
 
     // 메뉴 클릭 직후 팝업 렌더링 시점에 맞춰 메뉴 항목 주입 예약
     function scheduleMenuInjection() {
+        clearMenuInjectTimers();
         ensurePopupObserver();
         tryInjectMenuItem();
         if (typeof requestAnimationFrame === "function") {
-            requestAnimationFrame(() => tryInjectMenuItem());
+            requestAnimationFrame(() => {
+                ensurePopupObserver();
+                tryInjectMenuItem();
+            });
         }
-        if (menuInjectTimer) clearTimeout(menuInjectTimer);
-        menuInjectTimer = setTimeout(() => {
-            menuInjectTimer = null;
-            tryInjectMenuItem();
-        }, 60);
+        for (const delay of [60, 180, 360]) {
+            const timer = setTimeout(() => {
+                menuInjectTimers = menuInjectTimers.filter((id) => id !== timer);
+                ensurePopupObserver();
+                tryInjectMenuItem();
+            }, delay);
+            menuInjectTimers.push(timer);
+        }
     }
 
-    // 댓글과 비댓글 메뉴 버튼 클릭을 구분해 메뉴 컨텍스트 기록
-    function handleDocumentClick(event) {
-        const rawTarget = event.target;
-        const target = rawTarget && rawTarget.nodeType === Node.ELEMENT_NODE
+    // 이벤트 경로에서 댓글 액션 메뉴 트리거와 소속 댓글 요소 탐색
+    function resolveCommentMenuClick(event) {
+        const rawTarget = event && event.target;
+        const fallbackEl = rawTarget && rawTarget.nodeType === Node.ELEMENT_NODE
             ? rawTarget
             : rawTarget && rawTarget.parentElement
                 ? rawTarget.parentElement
                 : null;
-        if (!target) return;
-        if (target.closest(".ytc-menu-item") || target.closest(`#${MODAL_BACKDROP_ID}`)) return;
+        const path = event && typeof event.composedPath === "function"
+            ? event.composedPath()
+            : fallbackEl
+                ? [fallbackEl]
+                : [];
+        let trigger = null;
+        let commentEl = null;
 
-        const trigger = target.closest(MENU_TRIGGER_SELECTOR);
-        const commentEl = trigger ? trigger.closest(COMMENT_SELECTOR) : null;
-        if (commentEl) {
+        for (const node of path) {
+            if (!node || node.nodeType !== Node.ELEMENT_NODE) continue;
+            if (node.id === MODAL_BACKDROP_ID || (node.classList && node.classList.contains("ytc-menu-item"))) {
+                return { ignored: true, commentEl: null };
+            }
+            if (!trigger && node.matches && node.matches(MENU_TRIGGER_SELECTOR)) {
+                trigger = node;
+            }
+            if (!commentEl && node.matches && node.matches(COMMENT_SELECTOR)) {
+                commentEl = node;
+            }
+        }
+
+        if (fallbackEl && typeof fallbackEl.closest === "function") {
+            if (fallbackEl.closest(".ytc-menu-item") || fallbackEl.closest(`#${MODAL_BACKDROP_ID}`)) {
+                return { ignored: true, commentEl: null };
+            }
+            if (!trigger) {
+                trigger = fallbackEl.closest(MENU_TRIGGER_SELECTOR);
+            }
+            if (!commentEl) {
+                commentEl = fallbackEl.closest(COMMENT_SELECTOR);
+            }
+        }
+
+        if (!trigger && commentEl) {
+            for (const node of path) {
+                if (!node || node.nodeType !== Node.ELEMENT_NODE) continue;
+                if (node.matches && node.matches("button, yt-icon-button")) {
+                    const label = (node.getAttribute && node.getAttribute("aria-label")) || "";
+                    if (/작업|메뉴|더보기|action|more|menu/i.test(label)) {
+                        trigger = node;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!commentEl && trigger && typeof trigger.closest === "function") {
+            commentEl = trigger.closest(COMMENT_SELECTOR);
+        }
+
+        return { ignored: false, commentEl: trigger && commentEl ? commentEl : null };
+    }
+
+    // 댓글과 비댓글 메뉴 버튼 클릭을 구분해 메뉴 컨텍스트 기록
+    function handleDocumentClick(event) {
+        const resolved = resolveCommentMenuClick(event);
+        if (resolved.ignored) return;
+
+        if (resolved.commentEl) {
             menuContextSeq += 1;
             activeMenuContext = {
                 id: String(menuContextSeq),
-                commentEl,
-                author: normalizeText(extractAuthorName(commentEl)),
-                content: normalizeText(extractCommentContent(commentEl)),
+                commentEl: resolved.commentEl,
+                author: normalizeText(extractAuthorName(resolved.commentEl)),
+                content: normalizeText(extractCommentContent(resolved.commentEl)),
                 openedAt: Date.now()
             };
             scheduleMenuInjection();
@@ -1446,10 +1615,7 @@
             clearTimeout(scanTimer);
             scanTimer = null;
         }
-        if (menuInjectTimer) {
-            clearTimeout(menuInjectTimer);
-            menuInjectTimer = null;
-        }
+        clearMenuInjectTimers();
     }
 
     // 추가된 DOM 노드가 댓글 또는 본문 요소를 포함하는지 판별
