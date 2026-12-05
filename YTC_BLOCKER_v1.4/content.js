@@ -114,6 +114,13 @@
             outline: 2px solid var(--yt-spec-call-to-action, #065fd4);
             outline-offset: 2px;
         }
+        .ytc-menu-expanded {
+            max-height: calc(100vh - 24px) !important;
+            max-width: calc(100vw - 24px) !important;
+            height: auto !important;
+            width: auto !important;
+            overflow: visible !important;
+        }
         .ytc-menu-item {
             display: flex;
             align-items: center;
@@ -494,6 +501,7 @@
     let countedComments = new WeakMap();
     let evaluatedComments = new WeakMap();
     const hiddenTargets = new Map();
+    const expandedShadowWrappers = new Set();
     let pageBlockedCount = 0;
     let lastReportedBadgeCount = -1;
 
@@ -804,10 +812,57 @@
         }
     }
 
-    // 팝업 메뉴에 주입한 확장 메뉴 항목 제거
+    // 팝업 메뉴에 주입한 확장 메뉴 항목과 크기 확장 스타일 제거
     function removeInjectedMenuItems(root = document) {
         for (const item of root.querySelectorAll(".ytc-menu-item")) {
             item.remove();
+        }
+        for (const el of root.querySelectorAll(".ytc-menu-expanded")) {
+            el.classList.remove("ytc-menu-expanded");
+        }
+        for (const wrapper of expandedShadowWrappers) {
+            wrapper.style.maxHeight = "";
+            wrapper.style.height = "";
+            wrapper.style.overflow = "";
+        }
+        expandedShadowWrappers.clear();
+    }
+
+    // 주입된 메뉴 항목이 스크롤 없이 한 번에 보이도록 드롭다운 크기 제약 해제
+    function expandMenuContainer(container, shouldRefit = false) {
+        const popup = container.closest("ytd-menu-popup-renderer, yt-sheet-view-model");
+        const dropdown = container.closest("tp-yt-iron-dropdown");
+        const targets = [container, popup, dropdown].filter(Boolean);
+
+        // 대상 요소에 확장 클래스 부여 및 인라인 크기 제약 제거
+        function clearConstraints() {
+            for (const el of targets) {
+                if (!el.classList.contains("ytc-menu-expanded")) {
+                    el.classList.add("ytc-menu-expanded");
+                }
+                if (el.style.maxHeight) el.style.maxHeight = "";
+                if (el.style.height) el.style.height = "";
+                if (el.style.maxWidth) el.style.maxWidth = "";
+            }
+        }
+
+        clearConstraints();
+
+        if (dropdown && dropdown.shadowRoot) {
+            const wrapper = dropdown.shadowRoot.querySelector("#contentWrapper");
+            if (wrapper) {
+                if (wrapper.style.maxHeight !== "none") wrapper.style.maxHeight = "none";
+                if (wrapper.style.height !== "auto") wrapper.style.height = "auto";
+                if (wrapper.style.overflow !== "visible") wrapper.style.overflow = "visible";
+                expandedShadowWrappers.add(wrapper);
+            }
+        }
+
+        if (shouldRefit && dropdown && typeof dropdown.refit === "function") {
+            try {
+                dropdown.refit();
+            } catch {}
+            clearConstraints();
         }
     }
 
@@ -1246,11 +1301,12 @@
 
         const existing = container.querySelector(".ytc-menu-item");
         if (existing && existing.dataset.ytcContextId === activeMenuContext.id) {
+            expandMenuContainer(container);
             return true;
         }
 
         ensureStyles();
-        removeInjectedMenuItems(container);
+        removeInjectedMenuItems();
 
         const menuItem = document.createElement("div");
         menuItem.className = "ytc-menu-item";
@@ -1263,7 +1319,7 @@
         iconWrap.appendChild(createSvgIcon("shield", 18));
 
         const label = document.createElement("span");
-        label.textContent = "이 댓글로 차단 패턴 추가";
+        label.textContent = "차단 패턴 추가";
 
         menuItem.append(iconWrap, label);
 
@@ -1295,6 +1351,7 @@
         });
 
         container.appendChild(menuItem);
+        expandMenuContainer(container, true);
         return true;
     }
 
